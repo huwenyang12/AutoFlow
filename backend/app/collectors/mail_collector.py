@@ -1,0 +1,118 @@
+
+import hashlib
+import imaplib
+import logging
+import os
+import ssl
+from datetime import datetime, timedelta
+from email import policy
+from email.parser import BytesParser
+from email.utils import parseaddr
+from dotenv import load_dotenv
+from app.collectors.mail_parser import ROOT_DIR, EMAIL_DIR, CN_TZ
+
+load_dotenv(ROOT_DIR / "backend" / ".env")
+logger = logging.getLogger(__name__)
+
+def imap_date(value):
+    """生成与系统语言无关的IMAP日期格式"""
+    months = ("Jan", "Feb", "Mar", "Apr", "May", "Jun",
+              "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+    return f"{value.day:02d}-{months[value.month - 1]}-{value.year}"
+
+def quote(value):
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+def collect_emails():
+    """增量下载巡检邮件，不负责数据库入库"""
+    host = os.getenv("IMAP_HOST")
+    port = int(os.getenv("IMAP_PORT", "993"))
+    user = os.getenv("IMAP_USER")
+    password = os.getenv("IMAP_PASSWORD")
+    folder = os.getenv("MAIL_FOLDER", "INBOX")
+    sender = os.getenv("MAIL_SENDER")
+    days = int(os.getenv("MAIL_LOOKBACK_DAYS", "2"))
+
+    if not all([host, user, password, sender]):
+        raise ValueError("邮箱配置不完整")
+    if days < 1:
+        raise ValueError("MAIL_LOOKBACK_DAYS必须大于0")
+
+    EMAIL_DIR.mkdir(parents=True, exist_ok=True)
+    since = imap_date(datetime.now(CN_TZ) - timedelta(days=days))
+    result = {"downloaded": 0, "skipped": 0, "errors": 0}
+    context = ssl.create_default_context()
+
+    with imaplib.IMAP4_SSL(
+        host, port, ssl_context=context, timeout=30
+    ) as client:
+        client.login(user, password)
+        status, _ = client.select(quote(folder), readonly=True)
+        if status != "OK":
+            raise RuntimeError("打开邮件文件夹失败")
+
+        _, validity_data = client.response("UIDVALIDITY")
+        validity = validity_data[0]
+        if not validity or not validity.isdigit():
+            raise RuntimeError("无法获取有效的UIDVALIDITY")
+
+        scope = f"{host}:{port}|{user}|{folder}|{validity.decode()}"
+        scope_key = hashlib.sha256(scope.encode()).hexdigest()[:24]
+
+        status, data = client.uid(
+            "search", None, "SINCE", since, "FROM", quote(sender)
+        )
+        if status != "OK":
+            raise RuntimeError("搜索巡检邮件失败")
+
+        uids = (data[0] or b"").split() if data else []
+        logger.info("搜索到 %s 封巡检邮件", len(uids))
+
+        for uid in uids:
+            if not uid.isdigit():
+                result["errors"] += 1
+                continue
+            path = EMAIL_DIR / f"imap_{scope_key}_{uid.decode()}.eml"
+
+            if path.exists():
+                result["skipped"] += 1
+                continue
+
+            status, response = client.uid("fetch", uid, "(BODY.PEEK[])")
+            if status != "OK":
+                result["errors"] += 1
+                logger.warning("邮件获取失败，UID=%s", uid.decode())
+                continue
+
+            raw = next((
+                item[1] for item in response
+                if isinstance(item, tuple) and len(item) > 1
+                and isinstance(item[1], bytes)
+            ), None)
+            if not raw:
+                result["errors"] += 1
+                continue
+
+            msg = BytesParser(policy=policy.default).parsebytes(
+                raw, headersonly=True
+            )
+            actual_sender = parseaddr(str(msg.get("From", "")))[1]
+            if actual_sender.lower() != sender.lower():
+                result["skipped"] += 1
+                continue
+
+            temp_path = path.with_suffix(".eml.tmp")
+            temp_path.write_bytes(raw)
+            temp_path.replace(path)
+            result["downloaded"] += 1
+
+    logger.info("邮件采集结果：%s", result)
+    return result
+
+if __name__ == "__main__":
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s | %(levelname)s | %(message)s"
+    )
+    result = collect_emails()
+    raise SystemExit(1 if result["errors"] else 0)

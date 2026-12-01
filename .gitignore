@@ -1,0 +1,30 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+# 环境配置
+.env
+.env.*
+!.env.example
+# 前端
+node_modules/
+dist/
+*.local
+# 业务数据
+storage/
+*.eml
+*.pdf
+*.log
+*.log.*
+*.sql
+*.db
+*.sqlite3
+# 开发工具
+.vscode/
+.idea/
+# 操作系统
+.DS_Store
+Thumbs.db
