@@ -345,3 +345,66 @@ h3 {
     grid-template-columns: 1fr;
   }
 }
+.login-page {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 28px;
+  padding: 30px 18px;
+  background: radial-gradient(ellipse at top, #28466c, #142238 65%);
+}
+.login-brand {
+  text-align: center;
+  color: #ffffff;
+}
+.login-brand .brand-icon {
+  width: 58px;
+  height: 58px;
+  margin: 0 auto 16px;
+  font-size: 34px;
+}
+.login-brand h1 {
+  font-size: 34px;
+  letter-spacing: 2px;
+}
+.login-brand p {
+  color: #94a3b8;
+  font-size: 14px;
+  letter-spacing: 2px;
+}
+.login-card {
+  width: min(400px, 100%);
+}
+.login-card .el-card__body {
+  padding: 32px;
+}
+.login-card h2 {
+  margin: 0 0 8px;
+  font-size: 23px;
+}
+.login-card .el-form {
+  margin-top: 24px;
+}
+.login-card .el-alert {
+  margin-top: 18px;
+}
+.login-button {
+  width: 100%;
+  margin-top: 8px;
+}
+.login-footer {
+  color: #94a3b8;
+  font-size: 12px;
+}
+.current-user {
+  font-size: 14px;
+  font-weight: 500;
+  color: #334155;
+}
+.attachment-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}

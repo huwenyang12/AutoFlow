@@ -10,6 +10,8 @@ from app.db.session import get_db
 from app.api.deps import now_cn
 from app.models.inspection import Base
 from app.services.inspection_service import seed_tasks, ingest_mail
+from app.core.security import require_user
+from app.models.user import User
 
 class TestAPI(unittest.TestCase):
     def setUp(self):
@@ -40,6 +42,11 @@ class TestAPI(unittest.TestCase):
                 yield db
         app.dependency_overrides[get_db] = override_db
         app.dependency_overrides[now_cn] = lambda: datetime(2026, 12, 1, 10, 0)
+        app.dependency_overrides[require_user] = lambda: User(
+            id=1,
+            username="test_user",
+            enabled=True
+        )
         self.addCleanup(app.dependency_overrides.clear)
         self.client = TestClient(app)
         self.addCleanup(self.client.close)

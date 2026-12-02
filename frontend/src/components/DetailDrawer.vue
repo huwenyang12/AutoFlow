@@ -104,11 +104,38 @@ function showMail(id) {
           <pre class="mail-body">{{ mailDetail.body_text || '无正文' }}</pre>
 
           <h3>巡检报告附件</h3>
-          <el-table :data="mailDetail.attachments">
-            <el-table-column prop="filename" label="文件名称" min-width="220" />
-            <el-table-column label="文件大小" width="110">
+          <el-table :data="mailDetail.attachments" border>
+            <el-table-column
+              prop="filename"
+              label="文件名称"
+              min-width="220"
+              show-overflow-tooltip
+            />
+            <el-table-column label="文件大小" width="100">
               <template #default="{ row }">
                 {{ (row.size / 1024).toFixed(1) }} KB
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="125">
+              <template #default="{ $index }">
+                <div class="attachment-actions">
+                  <el-link
+                    type="primary"
+                    :href="api.reportUrl(mailDetail.id, $index)"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    预览
+                  </el-link>
+                  <el-link
+                    type="success"
+                    :href="api.reportUrl(mailDetail.id, $index, true)"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    下载
+                  </el-link>
+                </div>
               </template>
             </el-table-column>
           </el-table>

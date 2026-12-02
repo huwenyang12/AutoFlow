@@ -5,6 +5,7 @@ from app.models.inspection import Base
 
 target_metadata = Base.metadata
 from app.models.monitor import WorkerStatus, InspectionAlert
+from app.models.user import User, UserSession
 
 
 def run_migrations_online():
