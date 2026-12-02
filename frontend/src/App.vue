@@ -1,13 +1,17 @@
 
 <script setup>
-import { computed, onMounted, onBeforeUnmount } from 'vue'
-import { useRoute } from 'vue-router'
+import { computed, ref, watch, onBeforeUnmount } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
 import { api } from './api'
 import { useRequest } from './composables/useRequest'
 import { formatTime } from './utils/inspection'
+import { currentUser, logout } from './utils/auth'
 
 const route = useRoute()
-const { data: worker, loading, error, run } = useRequest()
+const router = useRouter()
+const loggingOut = ref(false)
+const { data: worker, loading, error, run, cancel } = useRequest()
 let timer = null
 
 const menus = [
@@ -32,19 +36,51 @@ const workerMeta = computed(() => {
 })
 
 function refreshWorker() {
-  if (!loading.value) run(signal => api.workerStatus(signal), true)
+  if (currentUser.value && !loading.value) {
+    run(signal => api.workerStatus(signal), true)
+  }
 }
 
-onMounted(() => {
-  refreshWorker()
-  timer = setInterval(refreshWorker, 30000)
-})
+function stopPolling() {
+  clearInterval(timer)
+  timer = null
+  cancel()
+  worker.value = null
+}
 
-onBeforeUnmount(() => clearInterval(timer))
+watch(
+  () => route.name === 'login' || !currentUser.value,
+  inactive => {
+    stopPolling()
+    if (!inactive) {
+      refreshWorker()
+      timer = setInterval(refreshWorker, 30000)
+    }
+  },
+  { immediate: true }
+)
+
+async function handleLogout() {
+  if (loggingOut.value) return
+  loggingOut.value = true
+  try {
+    await logout()
+    await router.replace({ name: 'login' })
+    ElMessage.success('已退出登录')
+  } catch (err) {
+    ElMessage.error(err.message || '退出登录失败，请重试')
+  } finally {
+    loggingOut.value = false
+  }
+}
+
+onBeforeUnmount(stopPolling)
 </script>
 
 <template>
-  <div class="app-shell">
+  <router-view v-if="route.name === 'login'" />
+
+  <div v-else-if="currentUser" class="app-shell">
     <aside class="sidebar">
       <div class="brand">
         <div class="brand-icon">A</div>
@@ -55,6 +91,7 @@ onBeforeUnmount(() => clearInterval(timer))
       </div>
 
       <div class="menu-caption">巡检管理</div>
+
       <el-menu
         router
         :default-active="route.path"
@@ -62,7 +99,11 @@ onBeforeUnmount(() => clearInterval(timer))
         text-color="#b7c4d6"
         active-text-color="#ffffff"
       >
-        <el-menu-item v-for="item in menus" :key="item.path" :index="item.path">
+        <el-menu-item
+          v-for="item in menus"
+          :key="item.path"
+          :index="item.path"
+        >
           <span class="menu-icon">{{ item.icon }}</span>
           <span>{{ item.title }}</span>
         </el-menu-item>
@@ -75,10 +116,22 @@ onBeforeUnmount(() => clearInterval(timer))
       <header class="topbar">
         <div class="breadcrumb">AutoFlow / {{ route.meta.title }}</div>
         <div class="worker-info">
-          <span class="muted">最近同步：{{ formatTime(worker?.last_sync_at) }}</span>
+          <span class="muted">
+            最近同步：{{ formatTime(worker?.last_sync_at) }}
+          </span>
           <el-tag :type="workerMeta.type" effect="light" round>
             {{ workerMeta.text }}
           </el-tag>
+          <el-divider direction="vertical" />
+          <span class="current-user">{{ currentUser.username }}</span>
+          <el-button
+            type="danger"
+            link
+            :loading="loggingOut"
+            @click="handleLogout"
+          >
+            退出登录
+          </el-button>
         </div>
       </header>
 
