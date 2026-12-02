@@ -1,0 +1,83 @@
+
+name: autoflow
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-backend: &backend
+  image: autoflow-backend:${AUTOFLOW_VERSION:-dev}
+  build:
+    context: ./backend
+  env_file:
+    - path: ./deploy/runtime.env
+      format: raw
+  restart: unless-stopped
+  init: true
+  stop_grace_period: 120s
+  security_opt:
+    - no-new-privileges:true
+  logging: *default-logging
+
+services:
+  api:
+    <<: *backend
+    command:
+      - python
+      - -m
+      - uvicorn
+      - app.main:app
+      - --host
+      - "0.0.0.0"
+      - --port
+      - "8000"
+      - --workers
+      - "1"
+      - --proxy-headers
+      - --forwarded-allow-ips=*
+    expose:
+      - "8000"
+    volumes:
+      - ./storage:/opt/autoflow/storage:ro
+      - ./certs/mysql:/opt/autoflow/certs/mysql:ro
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=5)"
+      interval: 30s
+      timeout: 8s
+      retries: 3
+      start_period: 30s
+
+  worker:
+    <<: *backend
+    command: ["python", "-m", "app.worker"]
+    volumes:
+      - ./storage:/opt/autoflow/storage
+      - ./certs/mysql:/opt/autoflow/certs/mysql:ro
+    depends_on:
+      api:
+        condition: service_healthy
+
+  web:
+    image: autoflow-web:${AUTOFLOW_VERSION:-dev}
+    build:
+      context: ./frontend
+    restart: unless-stopped
+    logging: *default-logging
+    depends_on:
+      api:
+        condition: service_healthy
+
+  dbtools:
+    image: mysql:8.0
+    profiles: ["tools"]
+    entrypoint: []
+    command: ["mysql", "--version"]
+    volumes:
+      - ./deploy/private:/run/db-client:ro
+      - ./certs/mysql:/opt/autoflow/certs/mysql:ro

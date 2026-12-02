@@ -28,3 +28,12 @@ storage/
 # 操作系统
 .DS_Store
 Thumbs.db
+# Production deployment
+/deploy/runtime.env
+/deploy/private/
+/certs/
+/backups/
+/storage-test/
+*.pem
+*.key
+*.pfx

@@ -1,0 +1,12 @@
+.env
+.env.*
+.venv/
+__pycache__/
+**/__pycache__/
+*.pyc
+*.log
+*.eml
+*.pdf
+*.pem
+*.key
+tests/

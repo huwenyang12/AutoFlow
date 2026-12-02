@@ -52,8 +52,10 @@ def save_attachments(msg, mail_key, report_dir):
         folder.mkdir(parents=True, exist_ok=True)
         digest = hashlib.sha256(data).hexdigest()
         path = folder / f"{digest}.pdf"
-        if not path.exists():
-            path.write_bytes(data)
+        if not path.exists() or hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+            temp_path = path.with_suffix(".pdf.tmp")
+            temp_path.write_bytes(data)
+            temp_path.replace(path)
         attachments.append({
             "filename": filename,
             "path": str(path),
