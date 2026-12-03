@@ -71,3 +71,39 @@ jobs:
 
       - name: Build frontend
         run: npm run build
+
+  docker:
+    name: Docker Build (${{ matrix.name }})
+    needs: [backend, frontend]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: backend
+            context: ./backend
+            image: autoflow-backend
+          - name: web
+            context: ./frontend
+            image: autoflow-web
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Build Docker image
+        uses: docker/build-push-action@v7
+        with:
+          context: ${{ matrix.context }}
+          platforms: linux/amd64
+          push: false
+          load: true
+          tags: ${{ matrix.image }}:${{ github.sha }}
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }},ignore-error=true
+
+      - name: Inspect Docker image
+        run: docker image inspect "${{ matrix.image }}:${{ github.sha }}" --format='{{.Id}} {{.Size}} bytes'
