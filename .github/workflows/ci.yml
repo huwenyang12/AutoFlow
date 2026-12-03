@@ -157,3 +157,75 @@ jobs:
         run: |
           docker buildx imagetools inspect \
             ghcr.io/huwenyang12/${{ matrix.image }}:${{ github.sha }}
+
+  transfer:
+    name: Transfer Images to Cloud
+    needs: [publish]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/feature/ci-cd'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Configure SSH
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          SSH_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          umask 077
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/autoflow_ci
+          printf '%s\n' "$SSH_HOSTS" > ~/.ssh/known_hosts
+
+      - name: Verify SSH connection
+        env:
+          HOST: ${{ secrets.DEPLOY_HOST }}
+        run: |
+          ssh -T -i ~/.ssh/autoflow_ci \
+            -o IdentitiesOnly=yes \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            -o ConnectTimeout=15 \
+            "autoflow-upload@$HOST" probe
+
+      - name: Login to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Pull published images
+        run: |
+          docker pull ghcr.io/huwenyang12/autoflow-backend:$GITHUB_SHA
+          docker pull ghcr.io/huwenyang12/autoflow-web:$GITHUB_SHA
+
+      - name: Export images
+        run: |
+          docker save \
+            ghcr.io/huwenyang12/autoflow-backend:$GITHUB_SHA \
+            ghcr.io/huwenyang12/autoflow-web:$GITHUB_SHA \
+            | gzip -1 > autoflow-images.tar.gz
+          gzip -t autoflow-images.tar.gz
+          ls -lh autoflow-images.tar.gz
+
+      - name: Transfer images
+        env:
+          HOST: ${{ secrets.DEPLOY_HOST }}
+        run: |
+          HASH=$(sha256sum autoflow-images.tar.gz | cut -d ' ' -f1)
+          ssh -T -i ~/.ssh/autoflow_ci \
+            -o IdentitiesOnly=yes \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            -o ConnectTimeout=15 \
+            -o ServerAliveInterval=30 \
+            -o ServerAliveCountMax=3 \
+            "autoflow-upload@$HOST" \
+            "receive $GITHUB_SHA $HASH" < autoflow-images.tar.gz
+
+      - name: Cleanup
+        if: always()
+        run: |
+          rm -f ~/.ssh/autoflow_ci autoflow-images.tar.gz
