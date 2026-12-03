@@ -5,7 +5,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from sqlalchemy import create_engine, select, func
 from sqlalchemy.orm import sessionmaker
-from app.collectors.mail_parser import EMAIL_DIR, parse_eml
+from app.collectors.mail_parser import parse_eml
+from mail_samples import write_mail_samples
 from app.models.inspection import (
     Base, InspectionTask, TaskSchedule, InspectionRun, MailRecord
 )
@@ -20,14 +21,15 @@ class TestPersistence(unittest.TestCase):
         Base.metadata.create_all(self.engine)
         self.Session = sessionmaker(bind=self.engine)
         self.temp = TemporaryDirectory()
+        self.email_dir = write_mail_samples(Path(self.temp.name) / "emails")
         self.addCleanup(self.temp.cleanup)
         self.addCleanup(self.engine.dispose)
         with self.Session.begin() as session:
             seed_tasks(session)
 
     def load_mail(self, day):
-        path = next(EMAIL_DIR.glob(f"*{day}*.eml"))
-        return parse_eml(path, Path(self.temp.name))
+        path = next(self.email_dir.glob(f"*{day}*.eml"))
+        return parse_eml(path, Path(self.temp.name) / "reports")
 
     def test_seed(self):
         with self.Session.begin() as session:
