@@ -161,12 +161,15 @@ jobs:
   transfer:
     name: Incremental Image Transfer
     needs: [publish]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/feature/ci-cd'
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/feature/ci-cd')
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     permissions:
       contents: read
       packages: read
+    outputs:
+      backend_digest: ${{ steps.push.outputs.backend_digest }}
+      web_digest: ${{ steps.push.outputs.web_digest }}
     concurrency:
       group: autoflow-image-transfer
       cancel-in-progress: false
@@ -194,6 +197,7 @@ jobs:
           docker pull ghcr.io/huwenyang12/autoflow-web:$GITHUB_SHA
 
       - name: Incremental push through SSH
+        id: push
         env:
           HOST: ${{ secrets.DEPLOY_HOST }}
         run: |
@@ -216,9 +220,70 @@ jobs:
             docker tag \
               "ghcr.io/huwenyang12/$image:$GITHUB_SHA" \
               "127.0.0.1:5000/$image:$GITHUB_SHA"
-            docker push "127.0.0.1:5000/$image:$GITHUB_SHA"
+            docker push "127.0.0.1:5000/$image:$GITHUB_SHA" | tee "$RUNNER_TEMP/$image.log"
+            DIGEST=$(awk -v tag="$GITHUB_SHA:" '$1 == tag && $2 == "digest:" {print $3}' "$RUNNER_TEMP/$image.log")
+            [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+            case "$image" in
+              autoflow-backend)
+                echo "backend_digest=$DIGEST" >> "$GITHUB_OUTPUT"
+                ;;
+              autoflow-web)
+                echo "web_digest=$DIGEST" >> "$GITHUB_OUTPUT"
+                ;;
+            esac
           done
 
       - name: Cleanup
         if: always()
         run: rm -f ~/.ssh/autoflow_registry
+
+
+  deploy:
+    name: Deploy to Tencent Cloud
+    needs: [transfer]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    concurrency:
+      group: autoflow-production-deploy
+      cancel-in-progress: false
+    steps:
+      - name: Check latest master commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          LATEST=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/master" --jq '.object.sha')
+          test "$LATEST" = "$GITHUB_SHA"
+
+      - name: Configure deploy SSH
+        env:
+          SSH_KEY: ${{ secrets.AUTO_DEPLOY_SSH_KEY }}
+          SSH_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          umask 077
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/autoflow_deploy
+          printf '%s\n' "$SSH_HOSTS" > ~/.ssh/known_hosts
+
+      - name: Deploy AutoFlow
+        env:
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          BACKEND_DIGEST: ${{ needs.transfer.outputs.backend_digest }}
+          WEB_DIGEST: ${{ needs.transfer.outputs.web_digest }}
+        run: |
+          set -euo pipefail
+          printf '%s %s %s\n' "$GITHUB_SHA" "$BACKEND_DIGEST" "$WEB_DIGEST" |
+            ssh -T -i ~/.ssh/autoflow_deploy \
+              -o IdentitiesOnly=yes \
+              -o BatchMode=yes \
+              -o StrictHostKeyChecking=yes \
+              -o ConnectTimeout=15 \
+              -o ServerAliveInterval=30 \
+              -o ServerAliveCountMax=3 \
+              "autoflow-deploy@$HOST"
+
+      - name: Cleanup
+        if: always()
+        run: rm -f ~/.ssh/autoflow_deploy
