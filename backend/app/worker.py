@@ -9,6 +9,7 @@ from app.db.session import SessionLocal
 from app.collectors.mail_parser import ROOT_DIR
 from app.services.inspection_service import CN_TZ
 from app.services.worker_service import run_cycle
+import signal
 
 def setup_logging():
     """初始化后台日志"""
@@ -28,7 +29,11 @@ def setup_logging():
         handlers=[file_handler, logging.StreamHandler()]
     )
 
+def handle_sigterm(signum, frame):
+    raise SystemExit(0)
+
 def main():
+    signal.signal(signal.SIGTERM, handle_sigterm)
     parser = argparse.ArgumentParser(description="AutoFlow后台调度服务")
     parser.add_argument("--once", action="store_true")
     parser.add_argument("--local-only", action="store_true")

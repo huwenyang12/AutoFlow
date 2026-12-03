@@ -139,7 +139,6 @@ function showMail(id) {
               </template>
             </el-table-column>
           </el-table>
-          <p class="muted">当前版本仅展示附件信息，暂未开放文件下载。</p>
         </template>
       </section>
     </div>
