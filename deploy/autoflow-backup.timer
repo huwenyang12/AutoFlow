@@ -1,0 +1,11 @@
+[Unit]
+Description=AutoFlow Daily Backup Timer
+
+[Timer]
+OnCalendar=*-*-* 02:00:00 Asia/Shanghai
+Persistent=true
+AccuracySec=1min
+Unit=autoflow-backup.service
+
+[Install]
+WantedBy=timers.target

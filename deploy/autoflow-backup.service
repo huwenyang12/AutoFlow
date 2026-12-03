@@ -1,0 +1,15 @@
+[Unit]
+Description=AutoFlow Database and Storage Backup
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/opt/autoflow
+ExecStart=/usr/local/sbin/autoflow-backup
+TimeoutStartSec=1800
+UMask=0077
+StandardOutput=journal
+StandardError=journal

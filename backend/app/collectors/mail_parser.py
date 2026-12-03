@@ -63,6 +63,9 @@ def save_attachments(msg, mail_key, report_dir):
         })
     return attachments
 
+def build_mail_key(raw: bytes) -> str:
+    """根据原始邮件内容生成唯一标识"""
+    return hashlib.sha256(raw).hexdigest()
 
 def parse_email(raw, report_dir=REPORT_DIR):
     """解析邮件二进制数据，返回结构化巡检记录"""
@@ -70,10 +73,14 @@ def parse_email(raw, report_dir=REPORT_DIR):
     subject = str(msg.get("Subject", "")).strip()
     task_name, status = parse_subject(subject)
     message_id = str(msg.get("Message-ID", "")).strip()
-    mail_key = hashlib.sha256(message_id.encode("utf-8") if message_id else raw).hexdigest()
-    mail_time = parsedate_to_datetime(str(msg.get("Date", "")))
+    mail_key = build_mail_key(raw)
+    raw_date = next((value for name, value in msg.raw_items() if name.lower() == "date"), "")
+    mail_time = parsedate_to_datetime(raw_date)
     if mail_time.tzinfo is None:
-        raise ValueError("邮件时间缺少时区")
+        if re.search(r"\s-0000(?:\s*\([^)]*\))*\s*$", raw_date):
+            mail_time = mail_time.replace(tzinfo=timezone.utc)
+        else:
+            raise ValueError("邮件时间缺少时区")
     body = extract_body(msg, status)
     error = re.search(r"异常信息[：:]\s*(.+)", body, re.S) if status == "failed" else None
     return {

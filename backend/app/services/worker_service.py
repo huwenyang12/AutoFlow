@@ -1,14 +1,11 @@
 
-import hashlib
 import logging
 from collections import Counter
 from datetime import datetime, time
-from email import policy
-from email.parser import BytesParser
 from pathlib import Path
 from sqlalchemy import select
 from app.collectors.mail_parser import (
-    ROOT_DIR, EMAIL_DIR, REPORT_DIR, parse_email
+    ROOT_DIR, EMAIL_DIR, REPORT_DIR, parse_email, build_mail_key
 )
 from app.collectors.mail_collector import collect_emails
 from app.models.inspection import (
@@ -47,13 +44,7 @@ def import_pending(session_factory, email_dir=EMAIL_DIR,
                 continue
 
             raw = path.read_bytes()
-            msg = BytesParser(policy=policy.default).parsebytes(
-                raw, headersonly=True
-            )
-            message_id = str(msg.get("Message-ID", "")).strip()
-            mail_key = hashlib.sha256(
-                message_id.encode("utf-8") if message_id else raw
-            ).hexdigest()
+            mail_key = build_mail_key(raw)
 
             if mail_key in known_keys:
                 counts["skipped"] += 1

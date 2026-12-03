@@ -23,90 +23,104 @@ def imap_date(value):
 def quote(value):
     return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
+def get_mail_folders():
+    """获取采集目录，兼容旧版单目录配置"""
+    folders = os.getenv("MAIL_FOLDERS", "").strip()
+    if not folders:
+        folders = os.getenv("MAIL_FOLDER", "INBOX")
+    result = list(dict.fromkeys(
+        folder.strip() for folder in folders.split(",") if folder.strip()
+    ))
+    if not result:
+        raise ValueError("邮件文件夹配置不能为空")
+    return result
+
+
+def collect_folder(client, host, port, user, folder, sender, since, result):
+    """采集指定邮件文件夹"""
+    status, _ = client.select(quote(folder), readonly=True)
+    if status != "OK":
+        raise RuntimeError(f"打开邮件文件夹失败：{folder}")
+    _, validity_data = client.response("UIDVALIDITY")
+    validity = validity_data[0] if validity_data else None
+    if not validity or not validity.isdigit():
+        raise RuntimeError("无法获取有效的UIDVALIDITY")
+    scope = f"{host}:{port}|{user}|{folder}|{validity.decode()}"
+    scope_key = hashlib.sha256(scope.encode()).hexdigest()[:24]
+    status, data = client.uid(
+        "search", None, "SINCE", since, "FROM", quote(sender)
+    )
+    if status != "OK":
+        raise RuntimeError(f"搜索巡检邮件失败：{folder}")
+    uids = (data[0] or b"").split() if data else []
+    logger.info("文件夹 %s 搜索到 %s 封巡检邮件", folder, len(uids))
+    for uid in uids:
+        if not uid.isdigit():
+            result["errors"] += 1
+            continue
+        path = EMAIL_DIR / f"imap_{scope_key}_{uid.decode()}.eml"
+        if path.exists():
+            result["skipped"] += 1
+            continue
+        status, response = client.uid("fetch", uid, "(BODY.PEEK[])")
+        if status != "OK":
+            result["errors"] += 1
+            logger.warning("邮件获取失败，UID=%s", uid.decode())
+            continue
+        raw = next((
+            item[1] for item in response
+            if isinstance(item, tuple) and len(item) > 1
+            and isinstance(item[1], bytes)
+        ), None)
+        if not raw:
+            result["errors"] += 1
+            continue
+        msg = BytesParser(policy=policy.default).parsebytes(raw, headersonly=True)
+        actual_sender = parseaddr(str(msg.get("From", "")))[1]
+        if actual_sender.lower() != sender.lower():
+            result["skipped"] += 1
+            continue
+        temp_path = path.with_suffix(".eml.tmp")
+        temp_path.write_bytes(raw)
+        temp_path.replace(path)
+        result["downloaded"] += 1
+
+
 def collect_emails():
-    """增量下载巡检邮件，不负责数据库入库"""
+    """增量采集多个文件夹中的巡检邮件"""
     host = os.getenv("IMAP_HOST")
     port = int(os.getenv("IMAP_PORT", "993"))
     user = os.getenv("IMAP_USER")
     password = os.getenv("IMAP_PASSWORD")
-    folder = os.getenv("MAIL_FOLDER", "INBOX")
     sender = os.getenv("MAIL_SENDER")
     days = int(os.getenv("MAIL_LOOKBACK_DAYS", "2"))
-
+    folders = get_mail_folders()
     if not all([host, user, password, sender]):
         raise ValueError("邮箱配置不完整")
     if days < 1:
         raise ValueError("MAIL_LOOKBACK_DAYS必须大于0")
-
     EMAIL_DIR.mkdir(parents=True, exist_ok=True)
     since = imap_date(datetime.now(CN_TZ) - timedelta(days=days))
     result = {"downloaded": 0, "skipped": 0, "errors": 0}
     context = ssl.create_default_context()
-
-    with imaplib.IMAP4_SSL(
-        host, port, ssl_context=context, timeout=30
-    ) as client:
-        client.login(user, password)
-        status, _ = client.select(quote(folder), readonly=True)
-        if status != "OK":
-            raise RuntimeError("打开邮件文件夹失败")
-
-        _, validity_data = client.response("UIDVALIDITY")
-        validity = validity_data[0]
-        if not validity or not validity.isdigit():
-            raise RuntimeError("无法获取有效的UIDVALIDITY")
-
-        scope = f"{host}:{port}|{user}|{folder}|{validity.decode()}"
-        scope_key = hashlib.sha256(scope.encode()).hexdigest()[:24]
-
-        status, data = client.uid(
-            "search", None, "SINCE", since, "FROM", quote(sender)
-        )
-        if status != "OK":
-            raise RuntimeError("搜索巡检邮件失败")
-
-        uids = (data[0] or b"").split() if data else []
-        logger.info("搜索到 %s 封巡检邮件", len(uids))
-
-        for uid in uids:
-            if not uid.isdigit():
-                result["errors"] += 1
-                continue
-            path = EMAIL_DIR / f"imap_{scope_key}_{uid.decode()}.eml"
-
-            if path.exists():
-                result["skipped"] += 1
-                continue
-
-            status, response = client.uid("fetch", uid, "(BODY.PEEK[])")
-            if status != "OK":
-                result["errors"] += 1
-                logger.warning("邮件获取失败，UID=%s", uid.decode())
-                continue
-
-            raw = next((
-                item[1] for item in response
-                if isinstance(item, tuple) and len(item) > 1
-                and isinstance(item[1], bytes)
-            ), None)
-            if not raw:
-                result["errors"] += 1
-                continue
-
-            msg = BytesParser(policy=policy.default).parsebytes(
-                raw, headersonly=True
-            )
-            actual_sender = parseaddr(str(msg.get("From", "")))[1]
-            if actual_sender.lower() != sender.lower():
-                result["skipped"] += 1
-                continue
-
-            temp_path = path.with_suffix(".eml.tmp")
-            temp_path.write_bytes(raw)
-            temp_path.replace(path)
-            result["downloaded"] += 1
-
-    logger.info("邮件采集结果：%s", result)
+    for folder in folders:
+        folder_result = {"downloaded": 0, "skipped": 0, "errors": 0}
+        try:
+            with imaplib.IMAP4_SSL(
+                host, port, ssl_context=context, timeout=60
+            ) as client:
+                client.login(user, password)
+                collect_folder(
+                    client, host, port, user, folder,
+                    sender, since, folder_result
+                )
+        except Exception:
+            folder_result["errors"] += 1
+            logger.exception("文件夹采集失败：%s", folder)
+        for key in result:
+            result[key] += folder_result[key]
+        logger.info("文件夹 %s 采集结果：%s", folder, folder_result)
+    logger.info("邮件采集汇总结果：%s", result)
     return result
 
 if __name__ == "__main__":
