@@ -244,5 +244,54 @@ class TestSecurity(unittest.TestCase):
             self.assertEqual(self.login("wrong").status_code, 401)
             self.assertEqual(self.login().status_code, 429)
 
+    
+    def set_cos_attachment(self):
+        import hashlib
+        digest = hashlib.sha256(self.PDF_DATA).hexdigest()
+        with self.Session.begin() as db:
+            record = db.get(MailRecord, self.mail_id)
+            record.attachments = [{
+                "filename": "模拟报告.pdf",
+                "storage": "cos",
+                "key": f"reports/{record.mail_key}/{digest}.pdf",
+                "sha256": digest,
+                "size": len(self.PDF_DATA)
+            }]
+
+    def test_cos_report_preview(self):
+        self.set_cos_attachment()
+        self.login()
+        with patch(
+            "app.api.reports.read_cos_report",
+            return_value=self.PDF_DATA
+        ):
+            response = self.client.get(self.report_url)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.content, self.PDF_DATA)
+        self.assertTrue(
+            response.headers["content-disposition"].startswith("inline")
+        )
+
+    def test_cos_report_download(self):
+        self.set_cos_attachment()
+        self.login()
+        with patch(
+            "app.api.reports.read_cos_report",
+            return_value=self.PDF_DATA
+        ):
+            response = self.client.get(self.report_url + "?download=true")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.content, self.PDF_DATA)
+        self.assertTrue(
+            response.headers["content-disposition"].startswith("attachment")
+        )
+
+    def test_cos_report_unauthorized(self):
+        self.set_cos_attachment()
+        with patch("app.api.reports.read_cos_report") as reader:
+            response = self.client.get(self.report_url)
+            self.assertEqual(response.status_code, 401)
+            reader.assert_not_called()
+
 if __name__ == "__main__":
     unittest.main()

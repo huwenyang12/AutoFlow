@@ -10,6 +10,7 @@ from email.parser import BytesParser
 from email.utils import parseaddr
 from dotenv import load_dotenv
 from app.collectors.mail_parser import ROOT_DIR, EMAIL_DIR, CN_TZ
+from app.services.storage_service import ensure_disk_space
 
 load_dotenv(ROOT_DIR / "backend" / ".env")
 logger = logging.getLogger(__name__)
@@ -36,8 +37,10 @@ def get_mail_folders():
     return result
 
 
-def collect_folder(client, host, port, user, folder, sender, since, result):
+def collect_folder(client, host, port, user, folder, sender, since, result, known_paths=None):
     """采集指定邮件文件夹"""
+    if known_paths is None:
+        known_paths = set()
     status, _ = client.select(quote(folder), readonly=True)
     if status != "OK":
         raise RuntimeError(f"打开邮件文件夹失败：{folder}")
@@ -59,9 +62,11 @@ def collect_folder(client, host, port, user, folder, sender, since, result):
             result["errors"] += 1
             continue
         path = EMAIL_DIR / f"imap_{scope_key}_{uid.decode()}.eml"
-        if path.exists():
+        raw_path = path.relative_to(ROOT_DIR).as_posix()
+        if path.exists() or raw_path in known_paths:
             result["skipped"] += 1
             continue
+        ensure_disk_space(EMAIL_DIR)
         status, response = client.uid("fetch", uid, "(BODY.PEEK[])")
         if status != "OK":
             result["errors"] += 1
@@ -80,6 +85,7 @@ def collect_folder(client, host, port, user, folder, sender, since, result):
         if actual_sender.lower() != sender.lower():
             result["skipped"] += 1
             continue
+        ensure_disk_space(EMAIL_DIR, len(raw))
         temp_path = path.with_suffix(".eml.tmp")
         temp_path.write_bytes(raw)
         temp_path.replace(path)
@@ -103,6 +109,8 @@ def collect_emails():
     since = imap_date(datetime.now(CN_TZ) - timedelta(days=days))
     result = {"downloaded": 0, "skipped": 0, "errors": 0}
     context = ssl.create_default_context()
+    known_paths = get_imported_paths()
+    logger.info("数据库已入库邮件路径：%s 条", len(known_paths))
     for folder in folders:
         folder_result = {"downloaded": 0, "skipped": 0, "errors": 0}
         try:
@@ -112,7 +120,7 @@ def collect_emails():
                 client.login(user, password)
                 collect_folder(
                     client, host, port, user, folder,
-                    sender, since, folder_result
+                    sender, since, folder_result, known_paths
                 )
         except Exception:
             folder_result["errors"] += 1
@@ -122,6 +130,18 @@ def collect_emails():
         logger.info("文件夹 %s 采集结果：%s", folder, folder_result)
     logger.info("邮件采集汇总结果：%s", result)
     return result
+
+
+def get_imported_paths():
+    """查询数据库中已经成功入库的邮件路径"""
+    from sqlalchemy import select
+    from app.db.session import SessionLocal
+    from app.models.inspection import MailRecord
+
+    with SessionLocal() as db:
+        return set(db.scalars(select(MailRecord.raw_path)).all())
+    
+
 
 if __name__ == "__main__":
     logging.basicConfig(

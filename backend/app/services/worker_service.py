@@ -15,6 +15,8 @@ from app.models.monitor import WorkerStatus, InspectionAlert
 from app.services.inspection_service import (
     CN_TZ, generate_runs, ingest_mail, display_status
 )
+from app.services.storage_service import StorageCapacityError
+from app.services.report_storage import get_report_storage
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +30,7 @@ def import_pending(session_factory, email_dir=EMAIL_DIR,
     root_dir = Path(root_dir)
     email_dir.mkdir(parents=True, exist_ok=True)
     counts = Counter(imported=0, skipped=0, unmatched=0, errors=0)
+    storage = get_report_storage(report_dir)
 
     with session_factory() as db:
         rows = db.execute(
@@ -50,11 +53,15 @@ def import_pending(session_factory, email_dir=EMAIL_DIR,
                 counts["skipped"] += 1
                 continue
 
-            data = parse_email(raw, report_dir)
+            data = parse_email(raw, report_dir, storage=storage)
             for attachment in data["attachments"]:
-                attachment["path"] = Path(
-                    attachment["path"]
-                ).relative_to(root_dir).as_posix()
+                backend = attachment.get("storage", "local")
+                if backend == "local":
+                    attachment["path"] = Path(
+                        attachment["path"]
+                    ).relative_to(root_dir).as_posix()
+                elif backend != "cos":
+                    raise ValueError(f"未知附件存储类型：{backend}")
 
             with session_factory.begin() as db:
                 result = ingest_mail(db, data, raw_path)
@@ -72,7 +79,10 @@ def import_pending(session_factory, email_dir=EMAIL_DIR,
                         "存在未匹配邮件：%s，原因：%s",
                         data["task_name"], result
                     )
-
+        except StorageCapacityError as exc:
+            counts["errors"] += 1
+            logger.warning("暂停邮件入库：%s", exc)
+            break
         except Exception:
             counts["errors"] += 1
             logger.exception("邮件入库失败：%s", path.name)

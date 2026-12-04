@@ -1,43 +1,45 @@
-
 import re
-from pathlib import Path
 from typing import Annotated
+from urllib.parse import quote
 from fastapi import APIRouter, HTTPException, Path as ApiPath
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from app.api.deps import DBSession
 from app.collectors.mail_parser import ROOT_DIR, REPORT_DIR
 from app.models.inspection import MailRecord
+from app.services.cos_storage import CosReportStorage
+from app.services.report_storage import (
+    LocalReportStorage,
+    ReportStorageError,
+    ReportNotFoundError,
+    ReportIntegrityError
+)
 
 router = APIRouter(prefix="/mails", tags=["巡检报告"])
 
 def resolve_report(attachment):
-    """验证报告路径及文件基本完整性"""
-    stored_path = attachment.get("path")
-    if not isinstance(stored_path, str):
-        raise HTTPException(status_code=404, detail="报告文件不存在")
-
-    relative = Path(stored_path)
-    if relative.is_absolute():
-        raise HTTPException(status_code=404, detail="报告路径无效")
-
+    """验证本地报告路径及文件完整性"""
+    storage = LocalReportStorage(REPORT_DIR)
     try:
-        root = REPORT_DIR.resolve()
-        file_path = (ROOT_DIR / relative).resolve(strict=True)
+        return storage.resolve_pdf(attachment, ROOT_DIR)
+    except ReportNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ReportIntegrityError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
-        if not file_path.is_relative_to(root):
-            raise HTTPException(status_code=404, detail="报告路径无效")
-        if not file_path.is_file() or file_path.suffix.lower() != ".pdf":
-            raise HTTPException(status_code=404, detail="报告文件不存在")
-        if file_path.stat().st_size != attachment.get("size"):
-            raise HTTPException(status_code=409, detail="报告文件大小异常")
-
-        with file_path.open("rb") as file:
-            if file.read(5) != b"%PDF-":
-                raise HTTPException(status_code=409, detail="报告文件格式异常")
-    except (OSError, RuntimeError):
-        raise HTTPException(status_code=404, detail="报告文件无法读取")
-
-    return file_path
+def read_cos_report(attachment):
+    """读取并校验COS报告"""
+    try:
+        storage = CosReportStorage.from_env()
+        return storage.read_pdf(attachment)
+    except ReportNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ReportIntegrityError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except (ReportStorageError, ValueError) as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="远程报告存储暂时不可用"
+        ) from exc
 
 @router.get(
     "/{mail_id}/attachments/{attachment_index}",
@@ -52,27 +54,44 @@ def get_report(
     record = db.get(MailRecord, mail_id)
     if record is None:
         raise HTTPException(status_code=404, detail="邮件记录不存在")
-
     attachments = record.attachments or []
     if attachment_index >= len(attachments):
         raise HTTPException(status_code=404, detail="附件不存在")
-
     attachment = attachments[attachment_index]
-    file_path = resolve_report(attachment)
-
+    if not isinstance(attachment, dict):
+        raise HTTPException(status_code=404, detail="附件记录无效")
     filename = str(attachment.get("filename") or "report.pdf")
     filename = filename.replace("\\", "/").split("/")[-1]
     filename = re.sub(r'[\x00-\x1f\x7f"]', "_", filename)
     if not filename.lower().endswith(".pdf"):
         filename = "report.pdf"
-
+    disposition = "attachment" if download else "inline"
+    headers = {
+        "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff"
+    }
+    backend = attachment.get("storage", "local")
+    if backend == "cos":
+        key = attachment.get("key", "")
+        if not isinstance(key, str) or not key.startswith(
+            f"reports/{record.mail_key}/"
+        ):
+            raise HTTPException(status_code=404, detail="报告路径无效")
+        data = read_cos_report(attachment)
+        headers["Content-Disposition"] = (
+            f"{disposition}; filename*=UTF-8''{quote(filename, safe='')}"
+        )
+        return Response(
+            content=data,
+            media_type="application/pdf",
+            headers=headers
+        )
+    if backend != "local":
+        raise HTTPException(status_code=409, detail="未知报告存储类型")
     return FileResponse(
-        path=file_path,
+        path=resolve_report(attachment),
         filename=filename,
         media_type="application/pdf",
-        content_disposition_type="attachment" if download else "inline",
-        headers={
-            "Cache-Control": "private, no-store",
-            "X-Content-Type-Options": "nosniff"
-        }
+        content_disposition_type=disposition,
+        headers=headers
     )

@@ -1,0 +1,8 @@
+[Unit]
+Description=AutoFlow Disk Capacity Monitor
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/autoflow-disk-guard status /opt/autoflow
+StandardOutput=journal
+StandardError=journal

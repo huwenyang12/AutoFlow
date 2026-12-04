@@ -17,6 +17,18 @@ log() {
     echo "[$(date '+%F %T')] $*"
 }
 
+estimate_storage_size() {
+    local size
+    size=$(du -s --apparent-size -B1 storage | cut -f1)
+    echo $((size + size / 10 + 256 * 1024 * 1024))
+}
+check_backup_capacity() {
+    local required
+    required=$(estimate_storage_size)
+    log "检查备份所需磁盘空间"
+    /usr/local/sbin/autoflow-disk-guard check "$BACKUP_ROOT" "$required"
+}
+
 was_running() {
     grep -Fxq "$1" <<< "$RUNNING_SERVICES"
 }
@@ -50,6 +62,7 @@ if ! flock -n 9; then
 fi
 
 log "开始 AutoFlow 自动备份"
+check_backup_capacity
 RUNNING_SERVICES=$(dc ps --status running --services)
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -86,6 +99,7 @@ dc run --rm --no-deps -T dbtools mysqldump \
     "$DB_NAME" | gzip > "$TEMP_DIR/database.sql.gz"
 
 # 备份附件及日志
+check_backup_capacity
 log "开始备份 Storage 目录"
 tar -czf "$TEMP_DIR/storage.tar.gz" storage
 

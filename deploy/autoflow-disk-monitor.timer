@@ -1,0 +1,11 @@
+[Unit]
+Description=AutoFlow Disk Monitor Every 5 Minutes
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=5min
+AccuracySec=10s
+Unit=autoflow-disk-monitor.service
+
+[Install]
+WantedBy=timers.target

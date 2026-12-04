@@ -8,6 +8,8 @@ from email.parser import BytesParser
 from email.utils import parseaddr, parsedate_to_datetime
 from pathlib import Path
 from bs4 import BeautifulSoup
+from app.services.storage_service import ensure_disk_space
+from app.services.report_storage import LocalReportStorage
 
 ROOT_DIR = Path(__file__).resolve().parents[3]
 EMAIL_DIR = ROOT_DIR / "storage" / "emails"
@@ -38,36 +40,36 @@ def extract_body(msg, status):
     return content.strip()
 
 
-def save_attachments(msg, mail_key, report_dir):
+def save_attachments(msg, mail_key, report_dir, storage=None):
     """提取并保存PDF附件"""
     attachments = []
+    if storage is None:
+        storage = LocalReportStorage(report_dir)
     for part in msg.walk():
         filename = part.get_filename()
         if not filename or not filename.lower().endswith(".pdf"):
             continue
         data = part.get_payload(decode=True)
         if not data or not data.startswith(b"%PDF-"):
-            raise ValueError(f"无效的 PDF 附件：{filename}")
-        folder = report_dir / mail_key
-        folder.mkdir(parents=True, exist_ok=True)
-        digest = hashlib.sha256(data).hexdigest()
-        path = folder / f"{digest}.pdf"
-        if not path.exists() or hashlib.sha256(path.read_bytes()).hexdigest() != digest:
-            temp_path = path.with_suffix(".pdf.tmp")
-            temp_path.write_bytes(data)
-            temp_path.replace(path)
-        attachments.append({
-            "filename": filename,
-            "path": str(path),
-            "size": len(data)
-        })
+            raise ValueError(f"无效的PDF附件：{filename}")
+        saved = storage.save_pdf(mail_key, data)
+        if isinstance(saved, dict):
+            attachment = {**saved, "filename": filename}
+        else:
+            attachment = {
+                "filename": filename,
+                "storage": "local",
+                "path": str(saved),
+                "size": len(data)
+            }
+        attachments.append(attachment)
     return attachments
 
 def build_mail_key(raw: bytes) -> str:
     """根据原始邮件内容生成唯一标识"""
     return hashlib.sha256(raw).hexdigest()
 
-def parse_email(raw, report_dir=REPORT_DIR):
+def parse_email(raw, report_dir=REPORT_DIR, storage=None):
     """解析邮件二进制数据，返回结构化巡检记录"""
     msg = BytesParser(policy=policy.default).parsebytes(raw)
     subject = str(msg.get("Subject", "")).strip()
@@ -93,7 +95,7 @@ def parse_email(raw, report_dir=REPORT_DIR):
         "mail_time": mail_time.astimezone(CN_TZ).isoformat(sep=" ", timespec="seconds"),
         "error_message": error.group(1).strip() if error else None,
         "body_text": body,
-        "attachments": save_attachments(msg, mail_key, Path(report_dir))
+        "attachments": save_attachments(msg, mail_key, Path(report_dir), storage)
     }
 
 
