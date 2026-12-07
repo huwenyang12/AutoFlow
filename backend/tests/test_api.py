@@ -167,5 +167,26 @@ class TestAPI(unittest.TestCase):
             "/api/runs?start_date=2026-12-02&end_date=2026-12-01"
         ).status_code, 422)
 
+    
+    def test_quality_overview(self):
+        response = self.client.get(
+            "/api/dashboard/quality"
+            "?start_date=2026-11-30&end_date=2026-12-01"
+        )
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data["total_runs"], 60)
+        self.assertEqual(data["first_success"], 1)
+        self.assertEqual(data["first_failed"], 1)
+        self.assertEqual(data["first_success_rate"], 50)
+        self.assertEqual(data["recovered"], 0)
+
+    def test_quality_invalid_range(self):
+        response = self.client.get(
+            "/api/dashboard/quality"
+            "?start_date=2026-12-02&end_date=2026-12-01"
+        )
+        self.assertEqual(response.status_code, 422)
+
 if __name__ == "__main__":
     unittest.main()

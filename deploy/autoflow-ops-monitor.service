@@ -1,0 +1,13 @@
+[Unit]
+Description=AutoFlow Operations Status Collector
+After=local-fs.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+ExecStart=/usr/bin/python3 /usr/local/sbin/autoflow-collect-ops-status.py
+TimeoutStartSec=180
+UMask=0027
+StandardOutput=journal
+StandardError=journal

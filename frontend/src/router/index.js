@@ -6,6 +6,7 @@ const Dashboard = () => import('../views/Dashboard.vue')
 const Records = () => import('../views/Records.vue')
 const Tasks = () => import('../views/Tasks.vue')
 const Login = () => import('../views/Login.vue')
+const Ops = () => import('../views/Ops.vue')
 
 const routes = [
   { path: '/login', name: 'login', component: Login, meta: { title: '用户登录', public: true } },
@@ -14,7 +15,8 @@ const routes = [
   { path: '/tasks', name: 'tasks', component: Tasks, meta: { title: '任务配置' } },
   { path: '/alerts', name: 'alerts', component: Records, props: { kind: 'alerts' }, meta: { title: '异常监控' } },
   { path: '/mails', name: 'mails', component: Records, props: { kind: 'mails' }, meta: { title: '邮件管理' } },
-  { path: '/:pathMatch(.*)*', redirect: '/' }
+  { path: '/:pathMatch(.*)*', redirect: '/' },
+  { path: '/ops', name: 'ops', component: Ops, meta: { title: '系统运维' } }
 ]
 
 const router = createRouter({

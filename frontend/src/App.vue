@@ -19,7 +19,8 @@ const menus = [
   { path: '/runs', title: '巡检记录', icon: '▤' },
   { path: '/tasks', title: '任务配置', icon: '◷' },
   { path: '/alerts', title: '异常监控', icon: '△' },
-  { path: '/mails', title: '邮件管理', icon: '✉' }
+  { path: '/mails', title: '邮件管理', icon: '✉' },
+  { path: '/ops', title: '系统运维', icon: '⚙' }
 ]
 
 const workerMeta = computed(() => {

@@ -54,6 +54,9 @@ export const api = {
   mails: (params, signal) => http.get('/mails', { params, signal }),
   mail: (id, signal) => http.get(`/mails/${id}`, { signal }),
   alerts: (params, signal) => http.get('/alerts', { params, signal }),
+  storageStatus: signal => http.get('/ops/storage', { signal }),
+  backupStatus: signal => http.get('/ops/backup', { signal }),
+  quality: (params, signal) => http.get('/dashboard/quality', { params, signal }),
   workerStatus: signal => http.get('/worker/status', { signal }),
   reportUrl: (mailId, index, download = false) =>
     `/api/mails/${mailId}/attachments/${index}${download ? '?download=true' : ''}`

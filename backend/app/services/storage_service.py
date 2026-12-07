@@ -1,6 +1,8 @@
 import os
+import stat
 import shutil
 from pathlib import Path
+from datetime import datetime, timezone, timedelta
 
 GIB = 1024 ** 3
 
@@ -54,3 +56,55 @@ def ensure_disk_space(path, required_bytes=0):
             f"预计剩余={projected_free / GIB:.2f} GiB"
         )
     return status
+
+
+def get_folder_status(folder, suffix=None):
+    """递归统计目录中的普通文件数量及逻辑大小"""
+    folder = Path(folder)
+    result = {
+        "exists": folder.is_dir(),
+        "file_count": 0,
+        "size_bytes": 0,
+        "size_mib": 0
+    }
+    if not result["exists"]:
+        return result
+    def raise_error(exc):
+        raise exc
+    for root, dirs, files in os.walk(
+        folder, followlinks=False, onerror=raise_error
+    ):
+        for filename in files:
+            path = Path(root) / filename
+            if suffix and path.suffix.lower() != suffix:
+                continue
+            try:
+                info = path.lstat()
+            except FileNotFoundError:
+                continue
+            if not stat.S_ISREG(info.st_mode):
+                continue
+            result["file_count"] += 1
+            result["size_bytes"] += info.st_size
+    result["size_mib"] = round(result["size_bytes"] / 1024 ** 2, 2)
+    return result
+
+
+def get_storage_overview(storage_dir):
+    """获取系统存储容量总览"""
+    storage_dir = Path(storage_dir)
+    folders = {
+        "emails": get_folder_status(storage_dir / "emails", ".eml"),
+        "reports": get_folder_status(storage_dir / "reports", ".pdf"),
+        "logs": get_folder_status(storage_dir / "logs")
+    }
+    return {
+        "disk": get_disk_status(storage_dir),
+        "folders": folders,
+        "total_file_bytes": sum(
+            item["size_bytes"] for item in folders.values()
+        ),
+        "checked_at": datetime.now(
+            timezone(timedelta(hours=8))
+        ).isoformat(timespec="seconds")
+    }

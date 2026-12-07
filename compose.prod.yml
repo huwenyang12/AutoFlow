@@ -2,6 +2,9 @@ services:
   api:
     environment:
       COOKIE_SECURE: "true"
+      BACKUP_STATUS_FILE: /run/autoflow-ops/backup-status.json
+    volumes:
+      - /var/lib/autoflow-ops:/run/autoflow-ops:ro
   web:
     ports:
       - "${AUTOFLOW_BIND_IP:?configure server private IP}:443:443"

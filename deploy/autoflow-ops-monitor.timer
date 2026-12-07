@@ -1,0 +1,11 @@
+[Unit]
+Description=Collect AutoFlow Operations Status Every 5 Minutes
+
+[Timer]
+OnCalendar=*-*-* *:00/5:00
+Persistent=true
+AccuracySec=1s
+Unit=autoflow-ops-monitor.service
+
+[Install]
+WantedBy=timers.target

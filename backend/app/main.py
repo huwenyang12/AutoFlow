@@ -3,6 +3,7 @@ from fastapi import FastAPI, Depends, Request
 from app.api import dashboard, tasks, runs, mails, system, monitor
 from app.api import auth, reports
 from app.core.security import require_user
+from app.api import ops
 
 app = FastAPI(
     title="AutoFlow 自动化巡检管理平台",
@@ -30,7 +31,8 @@ for router in (
     runs.router,
     mails.router,
     monitor.router,
-    reports.router
+    reports.router,
+    ops.router
 ):
     app.include_router(
         router,

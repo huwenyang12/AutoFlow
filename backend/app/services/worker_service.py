@@ -17,6 +17,9 @@ from app.services.inspection_service import (
 )
 from app.services.storage_service import StorageCapacityError
 from app.services.report_storage import get_report_storage
+import os
+from datetime import date, datetime, time
+from app.services.retry_service import reconcile_pending_retries
 
 logger = logging.getLogger(__name__)
 
@@ -29,7 +32,10 @@ def import_pending(session_factory, email_dir=EMAIL_DIR,
     email_dir = Path(email_dir)
     root_dir = Path(root_dir)
     email_dir.mkdir(parents=True, exist_ok=True)
-    counts = Counter(imported=0, skipped=0, unmatched=0, errors=0)
+    counts = Counter(imported=0, skipped=0, unmatched=0, errors=0, retry_matched=0)
+    retry_start = os.getenv("RETRY_MATCH_START_DATE", "").strip()
+    retry_start_date = date.fromisoformat(retry_start) if retry_start else None
+    pending_keys = set()
     storage = get_report_storage(report_dir)
 
     with session_factory() as db:
@@ -75,6 +81,7 @@ def import_pending(session_factory, email_dir=EMAIL_DIR,
                 counts["imported"] += 1
                 if result != "matched":
                     counts["unmatched"] += 1
+                    pending_keys.add(mail_key)
                     logger.warning(
                         "存在未匹配邮件：%s，原因：%s",
                         data["task_name"], result
@@ -86,6 +93,25 @@ def import_pending(session_factory, email_dir=EMAIL_DIR,
         except Exception:
             counts["errors"] += 1
             logger.exception("邮件入库失败：%s", path.name)
+
+    if retry_start_date is not None:
+        try:
+            with session_factory.begin() as db:
+                matched_keys = reconcile_pending_retries(
+                    db, retry_start_date, now_cn()
+                )
+            counts["retry_matched"] = len(matched_keys)
+            counts["unmatched"] -= len(
+                pending_keys.intersection(matched_keys)
+            )
+            if matched_keys:
+                logger.info(
+                    "人工补跑自动匹配成功：%s 条",
+                    len(matched_keys)
+                )
+        except Exception:
+            counts["errors"] += 1
+            logger.exception("人工补跑自动匹配失败")
 
     return dict(counts)
 

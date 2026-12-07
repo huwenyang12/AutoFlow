@@ -293,5 +293,39 @@ class TestSecurity(unittest.TestCase):
             self.assertEqual(response.status_code, 401)
             reader.assert_not_called()
 
+    def test_storage_unauthorized(self):
+        response = self.client.get("/api/ops/storage")
+        self.assertEqual(response.status_code, 401)
+
+    def test_storage_authorized(self):
+        self.login()
+        with patch("app.api.ops.STORAGE_DIR", self.root / "storage"):
+            response = self.client.get("/api/ops/storage")
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertIn("disk", data)
+        self.assertIn("folders", data)
+        self.assertEqual(data["folders"]["reports"]["file_count"], 1)
+        self.assertEqual(
+            data["folders"]["reports"]["size_bytes"],
+            len(self.PDF_DATA)
+        )
+    
+    def test_backup_unauthorized(self):
+        response = self.client.get("/api/ops/backup")
+        self.assertEqual(response.status_code, 401)
+
+    def test_backup_authorized(self):
+        self.login()
+        path = self.root / "missing-backup-status.json"
+        with patch("app.api.ops.BACKUP_STATUS_FILE", path):
+            response = self.client.get("/api/ops/backup")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["state"], "unavailable")
+
+    def test_quality_unauthorized(self):
+        response = self.client.get("/api/dashboard/quality")
+        self.assertEqual(response.status_code, 401)
+
 if __name__ == "__main__":
     unittest.main()

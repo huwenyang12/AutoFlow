@@ -7,6 +7,7 @@ import { STATUS, today, shortTime, formatRate, periodRuns } from '../utils/inspe
 import StatusTag from '../components/StatusTag.vue'
 import ChartPanel from '../components/ChartPanel.vue'
 import DetailDrawer from '../components/DetailDrawer.vue'
+import QualityPanel from '../components/QualityPanel.vue'
 
 const selectedDate = ref(today())
 const days = ref(7)
@@ -186,6 +187,8 @@ onBeforeUnmount(() => clearInterval(timer))
             </div>
           </div>
         </el-card>
+
+        <QualityPanel />
 
         <el-card shadow="never">
           <template #header>

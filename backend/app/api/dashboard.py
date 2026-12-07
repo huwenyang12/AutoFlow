@@ -5,6 +5,8 @@ from fastapi import APIRouter, Query
 from app.api.deps import DBSession, CurrentTime
 from app.schemas.inspection import OverviewResponse, MatrixResponse
 from app.services import query_service
+from app.api.deps import resolve_date_range
+from app.services.quality_service import get_quality_overview
 
 router = APIRouter(prefix="/dashboard", tags=["巡检看板"])
 
@@ -32,3 +34,16 @@ def trend(
     end_date: date | None = None
 ):
     return query_service.get_trend(db, end_date or now.date(), days, now)
+
+
+@router.get("/quality", summary="获取巡检运维质量统计")
+def quality(
+    db: DBSession,
+    now: CurrentTime,
+    start_date: date | None = None,
+    end_date: date | None = None
+):
+    start, end = resolve_date_range(
+        start_date, end_date, now.date()
+    )
+    return get_quality_overview(db, start, end)
