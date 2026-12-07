@@ -32,10 +32,7 @@ def import_pending(session_factory, email_dir=EMAIL_DIR,
     email_dir = Path(email_dir)
     root_dir = Path(root_dir)
     email_dir.mkdir(parents=True, exist_ok=True)
-    counts = Counter(imported=0, skipped=0, unmatched=0, errors=0, retry_matched=0)
-    retry_start = os.getenv("RETRY_MATCH_START_DATE", "").strip()
-    retry_start_date = date.fromisoformat(retry_start) if retry_start else None
-    pending_keys = set()
+    counts = Counter(imported=0, skipped=0, unmatched=0, errors=0)
     storage = get_report_storage(report_dir)
 
     with session_factory() as db:
@@ -81,7 +78,6 @@ def import_pending(session_factory, email_dir=EMAIL_DIR,
                 counts["imported"] += 1
                 if result != "matched":
                     counts["unmatched"] += 1
-                    pending_keys.add(mail_key)
                     logger.warning(
                         "存在未匹配邮件：%s，原因：%s",
                         data["task_name"], result
@@ -93,25 +89,6 @@ def import_pending(session_factory, email_dir=EMAIL_DIR,
         except Exception:
             counts["errors"] += 1
             logger.exception("邮件入库失败：%s", path.name)
-
-    if retry_start_date is not None:
-        try:
-            with session_factory.begin() as db:
-                matched_keys = reconcile_pending_retries(
-                    db, retry_start_date, now_cn()
-                )
-            counts["retry_matched"] = len(matched_keys)
-            counts["unmatched"] -= len(
-                pending_keys.intersection(matched_keys)
-            )
-            if matched_keys:
-                logger.info(
-                    "人工补跑自动匹配成功：%s 条",
-                    len(matched_keys)
-                )
-        except Exception:
-            counts["errors"] += 1
-            logger.exception("人工补跑自动匹配失败")
 
     return dict(counts)
 
@@ -215,6 +192,23 @@ def run_cycle(session_factory, start_date, local_only=False,
         except Exception:
             errors.append("import_pending")
             logger.exception("邮件入库任务失败")
+
+        if sync_at is not None and import_ok:
+            try:
+                retry_start = os.getenv(
+                    "RETRY_MATCH_START_DATE", ""
+                ).strip()
+                if retry_start:
+                    retry_start_date = date.fromisoformat(retry_start)
+                    with session_factory.begin() as db:
+                        matched_keys = reconcile_pending_retries(
+                            db, retry_start_date, clock()
+                        )
+                    if matched_keys:
+                        logger.info("人工补跑自动匹配成功：%s 条", len(matched_keys))
+            except Exception:
+                errors.append("reconcile_retries")
+                logger.exception("人工补跑自动匹配失败")
 
         try:
             with session_factory.begin() as db:

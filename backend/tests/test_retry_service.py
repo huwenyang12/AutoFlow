@@ -7,6 +7,7 @@ from app.models.inspection import Base, MailRecord, InspectionRun
 from app.services.inspection_service import seed_tasks, ingest_mail
 from app.services.retry_service import reconcile_pending_retries
 from app.services.worker_service import import_pending
+from app.services.worker_service import run_cycle
 
 DAY = date(2026, 12, 7)
 NOW = datetime(2026, 12, 8)
@@ -116,23 +117,52 @@ def test_normal_match_priority(db):
     assert not reconcile_pending_retries(db, DAY, NOW)
     assert get_mail(db, "success").match_reason == "matched"
 
-def test_worker_reconciliation(session_factory, tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    "collect_error,import_error,expected",
+    [(0, 0, True), (1, 0, False), (0, 1, False)]
+)
+def test_worker_reconciliation(
+    session_factory, tmp_path, monkeypatch,
+    collect_error, import_error, expected
+):
     with session_factory.begin() as db:
         add_mail(db, "10:01:00", "success")
         add_mail(db, "08:36:09", "failed")
 
     monkeypatch.setenv("RETRY_MATCH_START_DATE", DAY.isoformat())
     monkeypatch.setenv("REPORT_STORAGE_BACKEND", "local")
-    monkeypatch.setattr(
-        "app.services.worker_service.now_cn", lambda: NOW
-    )
-    result = import_pending(
+
+    def collector():
+        return {"errors": collect_error}
+
+    def importer(factory):
+        result = import_pending(
+            factory, tmp_path / "emails",
+            tmp_path / "reports", tmp_path
+        )
+        result["errors"] += import_error
+        return result
+
+    result = run_cycle(
         session_factory,
-        tmp_path / "emails",
-        tmp_path / "reports",
-        tmp_path
+        DAY,
+        clock=lambda: NOW,
+        collector=collector,
+        importer=importer
     )
-    assert result["errors"] == 0
-    assert result["retry_matched"] == 1
+    assert result["status"] == ("ok" if expected else "degraded")
     with session_factory() as db:
-        assert get_mail(db, "success").match_reason == "retry_matched"
+        mail = get_mail(db, "success")
+        assert (mail.match_reason == "retry_matched") == expected
+
+
+def test_retry_settle_window(db):
+    add_mail(db, "08:36:09", "failed")
+    add_mail(db, "10:01:00", "success")
+    assert not reconcile_pending_retries(
+        db, DAY, datetime(2026, 12, 7, 10, 5)
+    )
+    assert get_mail(db, "success").run_id is None
+    assert len(reconcile_pending_retries(
+        db, DAY, datetime(2026, 12, 7, 11, 40)
+    )) == 1

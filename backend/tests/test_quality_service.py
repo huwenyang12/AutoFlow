@@ -82,7 +82,7 @@ def test_retry_recovery(db):
     add_mail(db, "08:36:09", "failed")
     add_mail(db, "10:01:00", "success")
     reconcile_pending_retries(
-        db, DAY, datetime(2026, 12, 7, 11)
+        db, DAY, datetime(2026, 12, 7, 11, 40)
     )
     result = get_quality_overview(db, DAY, DAY)
     assert result["first_failed"] == 1

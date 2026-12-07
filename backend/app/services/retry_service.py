@@ -5,6 +5,7 @@ from app.models.inspection import (
     InspectionTask, TaskSchedule, InspectionRun, MailRecord
 )
 from app.services.inspection_service import day_bounds, match_run
+from datetime import datetime, time, timedelta
 
 def find_retry_run(db, mail):
     """寻找具备明确失败证据的补跑计划"""
@@ -67,6 +68,28 @@ def find_retry_run(db, mail):
         return None
     return run
 
+RETRY_SETTLE_MINUTES = 10
+
+def retry_ready_at(db, run):
+    """计算补跑候选的最早自动确认时间"""
+    _, day_end = day_bounds(run.planned_at.date())
+    schedule = db.get(TaskSchedule, run.schedule_id)
+    next_planned = db.scalar(
+        select(InspectionRun.planned_at)
+        .join(TaskSchedule)
+        .where(
+            TaskSchedule.task_id == schedule.task_id,
+            InspectionRun.planned_at > run.planned_at,
+            InspectionRun.planned_at < day_end
+        )
+        .order_by(InspectionRun.planned_at)
+        .limit(1)
+    )
+    return (next_planned or day_end) + timedelta(
+        minutes=RETRY_SETTLE_MINUTES
+    )
+
+
 def reconcile_pending_retries(db, start_date, now):
     """重新检查未匹配成功邮件，保守关联补跑记录"""
     start = datetime.combine(start_date, time.min)
@@ -95,6 +118,8 @@ def reconcile_pending_retries(db, start_date, now):
         mail = mails[0]
         run = find_retry_run(db, mail)
         if run is None or run.id != run_id:
+            continue
+        if now < retry_ready_at(db, run):
             continue
         mail.run_id = run.id
         mail.match_reason = "retry_matched"
