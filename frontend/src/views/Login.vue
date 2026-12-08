@@ -47,7 +47,7 @@ async function submit() {
 <template>
   <div class="login-page">
     <div class="login-brand">
-      <div class="brand-icon">A</div>
+      <img class="brand-icon" src="/logo.png" alt="AutoFlow" />
       <h1>AutoFlow</h1>
       <p>自动化巡检管理平台</p>
     </div>

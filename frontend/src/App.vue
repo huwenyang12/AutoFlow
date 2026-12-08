@@ -84,7 +84,7 @@ onBeforeUnmount(stopPolling)
   <div v-else-if="currentUser" class="app-shell">
     <aside class="sidebar">
       <div class="brand">
-        <div class="brand-icon">A</div>
+        <img class="brand-icon" src="/logo.png" alt="AutoFlow" />
         <div>
           <strong>AutoFlow</strong>
           <small>自动化巡检管理平台</small>

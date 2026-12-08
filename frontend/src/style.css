@@ -47,16 +47,15 @@ h3 {
   gap: 12px;
   padding: 26px 18px;
 }
-.brand-icon {
-  display: grid;
-  place-items: center;
-  width: 42px;
-  height: 42px;
+.brand .brand-icon {
+  width: 44px;
+  height: 44px;
+  object-fit: contain;
+  border-radius: 8px;
+  background: #fff;
+  padding: 4px;
+  box-sizing: border-box;
   flex-shrink: 0;
-  border-radius: 10px;
-  background: #2563eb;
-  font-size: 26px;
-  font-weight: bold;
 }
 .brand strong {
   font-size: 22px;
@@ -360,10 +359,13 @@ h3 {
   color: #ffffff;
 }
 .login-brand .brand-icon {
-  width: 58px;
-  height: 58px;
-  margin: 0 auto 16px;
-  font-size: 34px;
+  width: 64px;
+  height: 64px;
+  object-fit: contain;
+  border-radius: 12px;
+  background: #fff;
+  padding: 4px;
+  box-sizing: border-box;
 }
 .login-brand h1 {
   font-size: 34px;
