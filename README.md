@@ -1,6 +1,6 @@
 # AutoFlow
 
-**自动化巡检管理平台 · Automation Inspection Management Platform**
+**自动化巡检管理平台**
 
 [![Version](https://img.shields.io/badge/version-v0.10.0-blue)](https://github.com/huwenyang12/AutoFlow/tree/v0.10.0)
 [![CI](https://github.com/huwenyang12/AutoFlow/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/huwenyang12/AutoFlow/actions/workflows/ci.yml)
@@ -8,9 +8,28 @@
 ![FastAPI](https://img.shields.io/badge/FastAPI-backend-009688)
 ![Vue](https://img.shields.io/badge/Vue-3-42B883)
 
-AutoFlow 是一个基于 FastAPI、MySQL 和 Vue 3 构建的自动化巡检管理平台，通过 IMAP 邮件采集、任务计划匹配与可视化分析，实现巡检结果的集中管理、异常监控、历史追溯和系统运维。
+AutoFlow 汇总自动化巡检任务发出的反馈邮件，将报告匹配到具体执行计划。运维人员可以在一个界面查看每日执行情况、发现失败和超时，并追溯原始邮件及 PDF 报告。
 
-项目面向自动化巡检结果分散、历史邮件检索困难、异常处理过程难以追踪等场景，将原本依赖人工查阅邮件的工作整合为统一的 Web 管理平台。
+## 系统预览
+
+下列截图来自运行在本地的 AutoFlow 前端，使用模拟 API 数据。运维质量分析是巡检总览中的统计面板。
+
+![巡检总览，展示每日状态、任务矩阵和历史趋势](docs/images/dashboard.png)
+
+| 运维质量分析 | 巡检记录 |
+| --- | --- |
+| ![运维质量分析](docs/images/quality.png) | ![巡检记录](docs/images/records.png) |
+| **任务配置** | **异常监控** |
+| ![任务配置](docs/images/tasks.png) | ![异常监控](docs/images/alerts.png) |
+| **邮件管理** | **系统运维** |
+| ![邮件管理](docs/images/mails.png) | ![系统运维](docs/images/ops.png) |
+
+<details>
+<summary>登录页面</summary>
+
+![登录页面](docs/images/login.png)
+
+</details>
 
 ## 核心功能
 
@@ -28,20 +47,20 @@ AutoFlow 是一个基于 FastAPI、MySQL 和 Vue 3 构建的自动化巡检管�
 ## 系统架构
 
 ```mermaid
-flowchart TD
-    Browser[浏览器 / Vue 3] --> Nginx[Nginx / HTTPS]
-    Nginx --> API[FastAPI]
-    API --> DB[(MySQL 8.0)]
-    Mail[IMAP 邮箱] --> Worker[APScheduler Worker]
+flowchart TB
+    Browser["浏览器 · Vue 3"] --> Web["Nginx · HTTPS"]
+    Web --> API["FastAPI · 查询与认证"]
+    Mail["IMAP 邮箱"] --> Worker["APScheduler Worker · 采集与匹配"]
+    API --> DB[("MySQL 8.0")]
     Worker --> DB
-    Worker --> Storage[本地 EML / PDF]
-    API --> Storage
-    Worker -. 可选报告存储 .-> COS[腾讯云 COS]
-    API -. 可选报告读取 .-> COS
-    DB --> Backup[Restic / MySQL 逻辑备份]
-    Storage --> Backup
-    Backup --> Repo[本地备份仓库]
-    Repo --> Monitor[Systemd 状态采集]
+    Worker --> Files["本地 EML 与 PDF"]
+    API --> Files
+    Worker -. "可选 PDF 存储" .-> COS["腾讯云 COS"]
+    API -. "可选 PDF 读取" .-> COS
+    DB --> Backup["systemd 定时任务 · MySQL 导出与 Restic"]
+    Files --> Backup
+    Backup --> Repo["本地快照仓库"]
+    Repo --> Monitor["宿主机备份状态采集"]
     Monitor --> API
 ```
 
@@ -59,41 +78,18 @@ API 服务与后台采集服务独立运行，避免定时采集任务阻塞 Web
 | 存储与备份 | 本地文件、腾讯云 COS、Restic、SHA-256 |
 | 工程化 | Pytest、Docker Compose、Nginx、GitHub Actions、Systemd |
 
-## 技术亮点
+## 后端设计
 
-- **幂等采集与入库**：利用邮件原始内容的 SHA-256 哈希及数据库唯一约束进行去重，结合事务处理降低重复导入风险。
-- **巡检状态建模**：将任务、执行计划、执行记录和邮件记录分离，通过任务名称和时间窗口关联巡检结果，保留原始失败及成功邮件。
-- **异常与质量分析**：跟踪失败及超时告警，区分首次明确结果和最终计划状态，基于邮件时间统计失败后恢复情况。
-- **独立后台调度**：使用 APScheduler 管理采集周期，限制任务重叠执行，并记录服务心跳和异常日志。
-- **存储治理**：提供本地与 COS 报告存储实现、文件哈希校验、磁盘容量保护和原始邮件清理预览。
-- **数据恢复能力**：通过 Restic 保存增量文件快照和 MySQL 逻辑备份，并在隔离数据库中进行恢复与文件完整性校验。
-- **工程化交付**：实现自动化测试、镜像构建、镜像传输、云端部署、健康检查和部署失败时的镜像版本回滚。
+- **独立调度**。APScheduler 定时采集邮件并检查告警，限制任务重叠执行。前端可查看 Worker 心跳及同步状态。
+- **异常与质量分析**。告警跟踪失败、超时与恢复。质量分析分别计算首次明确结果成功率和最终计划成功率，并以关联邮件时间计算恢复耗时。
+- **存储治理**。支持本地 PDF 完整性校验、磁盘容量保护与原始邮件清理预览，也提供可选的 COS 报告存储。
 
-## 项目结构
+### 数据库与邮件匹配
 
-```text
-AutoFlow/
-├── backend/
-│   ├── app/
-│   │   ├── api/             # REST API
-│   │   ├── collectors/      # 邮件采集与解析
-│   │   ├── core/            # 安全及基础模块
-│   │   ├── db/              # 数据库连接
-│   │   ├── models/          # SQLAlchemy 模型
-│   │   ├── schemas/         # Pydantic 数据模型
-│   │   ├── services/        # 核心业务服务
-│   │   ├── main.py          # FastAPI 入口
-│   │   └── worker.py        # 后台调度入口
-│   ├── migrations/          # Alembic 数据库迁移
-│   ├── scripts/             # 联调及历史数据工具
-│   └── tests/               # 自动化测试
-├── frontend/               # Vue 3 前端
-├── deploy/                 # 部署、备份及监控脚本
-├── .github/workflows/       # CI/CD 流水线
-├── compose.yml
-├── compose.local.yml
-└── compose.prod.yml
-```
+1. MySQL 分别存储巡检任务、每日时间配置、具体执行记录与邮件记录。数据库约束保证同一配置在同一计划时刻只有一条执行记录。
+2. Worker 解析邮件并以原始 EML 的 SHA-256 作为唯一键去重，将邮件时间统一为北京时间。
+3. 常规匹配查找同名任务的当日计划。有效窗口从计划时刻起，到配置的超时阈值再加 30 分钟为止。只有一个候选计划时才关联，零候选和多候选均保留匹配原因供追溯。
+4. 晚于当前结果的关联邮件更新执行状态，历史失败与成功邮件仍可查询。可选的超窗补跑识别由 `RETRY_MATCH_START_DATE` 控制。
 
 ## 本地开发
 
@@ -179,26 +175,31 @@ npm ci
 npm run build
 ```
 
-v0.10.0 发布时，123 项自动化测试全部通过，涵盖 API、认证、邮件去重、状态匹配、异常监控、存储完整性与质量统计等核心逻辑。
+后端测试涵盖 API、认证、邮件去重、状态匹配、异常监控、存储完整性与质量统计。测试目录位于 [backend/tests](backend/tests/)。
 
-## 部署与运维
+## Docker 部署与 CI/CD
 
-生产环境采用 Linux、Docker Compose、Nginx 和独立 MySQL 服务。GitHub Actions 对功能分支执行测试与镜像构建，对 master 分支执行完整的发布部署流程。
+生产环境在 Linux 上通过 Docker Compose 运行 `web`、`api` 和 `worker`，使用独立的 MySQL 服务。Nginx 提供前端和 HTTPS 入口，API 与 Worker 共用后端镜像并使用各自的启动命令。
+
+GitHub Actions 对推送到 `feature/**` 的提交及目标为 `master` 的 PR 运行测试、前端构建和镜像构建检查。镜像发布及同步由 `master` 和 `feature/ci-cd` 的推送触发。生产部署仅由 `master` 的推送触发。
 
 ```mermaid
 flowchart LR
-    A[Git Push] --> B[测试与构建]
-    B --> C[GHCR]
-    C --> D[SSH 增量传输]
-    D --> E[云端 Registry]
-    E --> F[Docker Compose 部署]
-    F --> G[健康检查]
-    G -. 失败 .-> H[镜像版本回滚]
+    A["推送 master"] --> B["测试与构建"]
+    B --> C["发布镜像至 GHCR"]
+    C --> D["经 SSH 隧道同步至云端 Registry"]
+    D --> E["校验镜像摘要并部署"]
+    E --> F["健康检查"]
+    F -. "检查失败" .-> G["回滚镜像版本"]
 ```
 
-部署配置参考 `compose.yml`、`compose.prod.yml` 和 `deploy/runtime.env.example`。生产部署需预先配置数据库、邮箱、证书、镜像仓库及部署权限；宿主机配置变更需单独同步，不由镜像发布自动完成。
+部署入口见 [Compose 基础配置](compose.yml)、[生产覆盖配置](compose.prod.yml)、[环境变量示例](deploy/runtime.env.example)和 [CI/CD 工作流](.github/workflows/ci.yml)。生产部署需预先配置独立数据库、邮箱、证书、镜像仓库及部署权限，宿主机配置需单独同步。
 
-备份采用 Systemd 定时调度、Restic 增量快照和 MySQL 逻辑导出。当前恢复验证覆盖本地 EML、PDF 和数据库，不包含 COS 远程对象；同盘备份不能替代异地灾备。
+### 备份与恢复
+
+systemd 定时运行 [备份脚本](deploy/backup-restic.sh)，将 MySQL 逻辑导出和本地 EML、PDF 写入 Restic 本地快照。系统运维页面读取宿主机采集的快照与备份状态。
+
+[恢复演练脚本](deploy/restore-test.sh) 将快照恢复到独立目录，在临时 MySQL 容器中导入逻辑备份，并检查本地 EML 和 PDF 的 SHA-256。当前验证范围为数据库和本地文件，COS 远程对象需单独制定恢复方案。
 
 ## 版本与功能状态
 
